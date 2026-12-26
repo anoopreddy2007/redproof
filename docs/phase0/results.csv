@@ -1,1 +1,16 @@
-repo_url,commit_sha,gate_name,tool,baseline_status,canary_class,canary_description,ci_exit_code,marker_found,verdict,zizmor_flagged,actionlint_flagged,grep_flagged,notes
+repo,sha,gate,canary_class,redproof_status,static_grep,notes
+caksoylar/keymap-drawer,96fbbcb,Lint / mypy,routing,MISSED,clean,"paths filter ['keymap_drawer/**', 'pyproject.toml', 'uv.lock'] excludes root-level canary; baseline red locally"
+jtrecenti/juscraper,e984711,obrigatorios / pytest,defect,inconclusive,integration.yml:240,"false positive fixed in scanner.py (aggregator job only checked needs.*.result); baseline red locally"
+LedFx/LedFx,e3ac471,openapi+test-linux+test-windows / pytest,defect,inconclusive,pr-title.yml:86-96,"all baselines red locally; routing caught"rheeloaded/paperpull,8aebdf9,n/a,n/a,inconclusive,build-macos.yml:80-196,"Windows Defender blocked packaging/windows_signing/install.ps1 (WinError 225)"
+avibe-bot/avibe,6d30f4d,n/a,n/a,inconclusive,multiple workflows,"Windows Defender blocked desktop/scripts/windows-live-update/user.ps1 (WinError 225)"
+kovalang-org/kova,c5b74596,none,n/a,skipped,tests.yml:256,"no pytest/ruff/mypy gates detected"
+tinycomputers/tiny-gpu,73e4920,build / ruff,vacuity,MISSED,ci.yml:43-56,"CONFIRMED MISS: ruff check . --fix passes with nothing to inspect (vacuity) and silently auto-fixes fixable errors in CI instead of failing"
+saphid/frame-control,d054293,none,n/a,skipped,multiple traps,"no pytest/ruff/mypy gates detected"
+preloop/preloop,3c6c82c,posix+busybox+capture / pytest,routing,MISSED,multiple workflows,"baselines red locally; path filters exclude root tests/test_redproof_canary.py; Defender blocked prepare-windows-defender.ps1 but scan survived"
+iffiX/neutrino,735dc2c,python+client+agent_oldest_python+mainland_python / pytest,defect,inconclusive,ci.yml:74-126,"baselines red locally; routing caught on all 5 gates"
+zlxlabs/VideoTranscriptAPI,f85ff49,none,n/a,skipped,deploy.yml:235-460,"no pytest/ruff/mypy gates detected"
+Twiddllo/v2ray-healthcheck,14ed293,none,n/a,skipped,clean,"no pytest/ruff/mypy gates detected"
+ayutaz/piper-plus,head,test / pytest,defect+vacuity+routing,MISSED,clean,"CONFIRMED MISS #2: explicit file list + -m marker filters + massive paths: filter silently skip new root tests/ files"
+carteakey/alvidaa,e7da0d0,none,n/a,skipped,clean,"no pytest/ruff/mypy gates detected"
+starixs/StarDive,595e1d6,none,n/a,skipped,ci.yml:286;release.yml:320-426,"no pytest/ruff/mypy gates detected"
+Ikalus1988/MisakaNet,head,benchmark+gate / pytest; audit / mypy,defect+vacuity+routing,MISSED,clean,"CONFIRMED MISS #3: intake-benchmark.yml hardcodes tests/test_intake_bot_50.py with a narrow paths: filter; gate/pytest and audit/mypy also MISSED defect+vacuity"

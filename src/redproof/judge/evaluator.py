@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 from dataclasses import dataclass, asdict
 from typing import Any
 
@@ -76,5 +77,36 @@ def evaluate_run(
         reason=reason,
         exit_code=canary_exit_code,
         marker_found=marker_found,
+    )
+    return asdict(verdict)
+
+
+def evaluate_routing(
+    tool: str,
+    target_path: str,
+    path_filters: list[str],
+    path_ignores: list[str],
+) -> dict[str, Any]:
+    """Static routing check: would workflow path filters skip target_path?"""
+    normalized = target_path.replace("\\", "/")
+
+    if path_ignores and any(fnmatch.fnmatch(normalized, pat) for pat in path_ignores):
+        status = "missed"
+        reason = f"path-ignore matches {normalized}; job would be skipped"
+    elif path_filters and not any(fnmatch.fnmatch(normalized, pat) for pat in path_filters):
+        status = "missed"
+        reason = f"path filter {path_filters} excludes {normalized}; job would be skipped"
+    else:
+        status = "caught"
+        reason = "workflow triggers include target path"
+
+    verdict = Verdict(
+        tool=tool,
+        canary_class="routing",
+        marker=normalized,
+        status=status,
+        reason=reason,
+        exit_code=None,
+        marker_found=False,
     )
     return asdict(verdict)

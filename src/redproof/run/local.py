@@ -6,8 +6,21 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+IGNORE_PATTERNS = shutil.ignore_patterns(
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+)
 
-def _run_command(command: str, cwd: Path, timeout: int = 120) -> tuple[int | None, str]:
+
+def _run_command(command: str, cwd: Path, timeout: int = 45) -> tuple[int | None, str]:
     try:
         proc = subprocess.run(
             command,
@@ -28,18 +41,22 @@ def run_canary_locally(
     repo_path: str | Path,
     command: str,
     canary: dict[str, Any],
-    timeout: int = 120,
+    timeout: int = 45,
 ) -> dict[str, Any]:
     """Run a clean baseline, then apply a single canary in a throwaway copy."""
     src = Path(repo_path).resolve()
 
     with tempfile.TemporaryDirectory(prefix="redproof_") as tmp_dir:
         work_dir = Path(tmp_dir) / src.name
-        shutil.copytree(
-            src,
-            work_dir,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", ".venv"),
-        )
+        try:
+            shutil.copytree(
+                src,
+                work_dir,
+                ignore=IGNORE_PATTERNS,
+                ignore_dangling_symlinks=True,
+            )
+        except shutil.Error:
+            pass
 
         # 1. Baseline run
         baseline_exit, baseline_log = _run_command(command, cwd=work_dir, timeout=timeout)

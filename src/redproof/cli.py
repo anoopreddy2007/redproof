@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from redproof.discover.scanner import scan_repo
-from redproof.judge.evaluator import evaluate_run
+from redproof.judge.evaluator import evaluate_routing, evaluate_run
 from redproof.plant.canaries import build_defect_canary, build_vacuity_canary
 from redproof.report.formatter import format_json, format_markdown, format_terminal
 from redproof.run.local import run_canary_locally
@@ -35,19 +35,63 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     verdicts = []
+    # Cache failed baselines per unique command so we don't re-copy & re-run broken commands
+    failed_baselines: dict[str, int] = {}
+
     for gate in gates:
         tool = gate["tool"]
-        for canary in (build_defect_canary(repo, tool), build_vacuity_canary(repo, tool)):
-            outcome = run_canary_locally(repo, gate["command"], canary)
-            verdict = evaluate_run(
-                tool=f"{gate['job']} / {tool}",
-                canary_class=canary["canary_class"],
-                marker=canary["marker"],
-                baseline_exit_code=outcome["baseline_exit_code"],
-                canary_exit_code=outcome["canary_exit_code"],
-                canary_log=outcome["canary_log"],
-            )
-            verdicts.append(verdict)
+        cmd = gate["command"]
+        defect_canary = build_defect_canary(repo, tool)
+        vacuity_canary = build_vacuity_canary(repo, tool)
+
+        if cmd in failed_baselines:
+            for canary in (defect_canary, vacuity_canary):
+                verdicts.append(
+                    evaluate_run(
+                        tool=f"{gate['job']} / {tool}",
+                        canary_class=canary["canary_class"],
+                        marker=canary["marker"],
+                        baseline_exit_code=failed_baselines[cmd],
+                        canary_exit_code=None,
+                        canary_log="",
+                    )
+                )
+        else:
+            for canary in (defect_canary, vacuity_canary):
+                outcome = run_canary_locally(repo, cmd, canary)
+                if outcome["baseline_exit_code"] != 0:
+                    failed_baselines[cmd] = outcome["baseline_exit_code"]
+                verdict = evaluate_run(
+                    tool=f"{gate['job']} / {tool}",
+                    canary_class=canary["canary_class"],
+                    marker=canary["marker"],
+                    baseline_exit_code=outcome["baseline_exit_code"],
+                    canary_exit_code=outcome["canary_exit_code"],
+                    canary_log=outcome["canary_log"],
+                )
+                verdicts.append(verdict)
+                if outcome["baseline_exit_code"] != 0:
+                    # Short-circuit the second canary on this gate as well
+                    other = vacuity_canary if canary is defect_canary else defect_canary
+                    verdicts.append(
+                        evaluate_run(
+                            tool=f"{gate['job']} / {tool}",
+                            canary_class=other["canary_class"],
+                            marker=other["marker"],
+                            baseline_exit_code=outcome["baseline_exit_code"],
+                            canary_exit_code=None,
+                            canary_log="",
+                        )
+                    )
+                    break
+
+        routing_verdict = evaluate_routing(
+            tool=f"{gate['job']} / {tool}",
+            target_path=defect_canary["target_path"],
+            path_filters=gate.get("path_filters") or [],
+            path_ignores=gate.get("path_ignores") or [],
+        )
+        verdicts.append(routing_verdict)
 
     if args.format == "json":
         print(format_json(verdicts))

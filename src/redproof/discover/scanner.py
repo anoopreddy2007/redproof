@@ -7,10 +7,12 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
+_CMD_PREFIX = r"(?:^|[;&|]\s*|\b(?:python3?|poetry\s+run|uv\s+run|pipenv\s+run|pdm\s+run|hatch\s+run)(?:\s+-m)?\s+)"
+
 TOOL_PATTERNS: dict[str, re.Pattern[str]] = {
-    "pytest": re.compile(r"\bpytest\b"),
-    "ruff": re.compile(r"\bruff\b"),
-    "mypy": re.compile(r"\bmypy\b"),
+    "pytest": re.compile(_CMD_PREFIX + r"pytest\b"),
+    "ruff": re.compile(_CMD_PREFIX + r"ruff\b"),
+    "mypy": re.compile(_CMD_PREFIX + r"mypy\b"),
 }
 
 SUSPICIOUS_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -27,6 +29,35 @@ class Gate:
     command: str
     continue_on_error: bool
     has_or_true: bool
+    path_filters: list[str]
+    path_ignores: list[str]
+
+
+def _extract_path_rules(on_block: Any) -> tuple[list[str], list[str]]:
+    paths: list[str] = []
+    ignores: list[str] = []
+    if not isinstance(on_block, dict):
+        return paths, ignores
+
+    for trigger in ("push", "pull_request"):
+        cfg = on_block.get(trigger)
+        if isinstance(cfg, dict):
+            for p in cfg.get("paths") or []:
+                if isinstance(p, str) and p not in paths:
+                    paths.append(p)
+            for p in cfg.get("paths-ignore") or []:
+                if isinstance(p, str) and p not in ignores:
+                    ignores.append(p)
+
+    return paths, ignores
+
+
+def _strip_comments(run_cmd: str) -> str:
+    lines = [
+        line for line in run_cmd.splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    return "\n".join(lines)
 
 
 def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
@@ -41,6 +72,10 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
         data = yaml.load(wf_file.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             continue
+
+        # Note: YAML 1.1 safe loader may parse `on:` as boolean True
+        on_block = data.get("on", data.get(True))
+        path_filters, path_ignores = _extract_path_rules(on_block)
 
         jobs = data.get("jobs") or {}
         if not isinstance(jobs, dict):
@@ -61,12 +96,13 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
                 if not isinstance(run_cmd, str):
                     continue
 
+                cleaned_cmd = _strip_comments(run_cmd)
                 step_name = str(step.get("name") or f"step-{idx + 1}")
                 step_coe = job_coe or bool(step.get("continue-on-error", False))
-                has_or_true = bool(SUSPICIOUS_PATTERNS["or_true"].search(run_cmd))
+                has_or_true = bool(SUSPICIOUS_PATTERNS["or_true"].search(cleaned_cmd))
 
                 for tool, pattern in TOOL_PATTERNS.items():
-                    if pattern.search(run_cmd):
+                    if any(pattern.search(line) for line in cleaned_cmd.splitlines()):
                         gates.append(
                             Gate(
                                 workflow=wf_file.name,
@@ -76,6 +112,8 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
                                 command=run_cmd.strip(),
                                 continue_on_error=step_coe,
                                 has_or_true=has_or_true,
+                                path_filters=path_filters,
+                                path_ignores=path_ignores,
                             )
                         )
 
