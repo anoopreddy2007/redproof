@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import shutil
 import subprocess
@@ -52,9 +52,18 @@ def run_canary_locally(
             }
 
         # 2. Apply canary inside the throwaway copy
-        target_file = work_dir / canary["target_path"]
-        target_file.parent.mkdir(parents=True, exist_ok=True)
-        target_file.write_text(canary["content"], encoding="utf-8")
+        hide_paths = canary.get("hide_paths") or []
+        if hide_paths:
+            hidden_root = work_dir / ".redproof_hidden"
+            hidden_root.mkdir(parents=True, exist_ok=True)
+            for rel in hide_paths:
+                target = work_dir / rel
+                if target.exists():
+                    shutil.move(str(target), str(hidden_root / Path(rel).name))
+        elif canary.get("target_path"):
+            target_file = work_dir / canary["target_path"]
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            target_file.write_text(canary["content"], encoding="utf-8")
 
         # 3. Canary run
         canary_exit, canary_log = _run_command(command, cwd=work_dir, timeout=timeout)

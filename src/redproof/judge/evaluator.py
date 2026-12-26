@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from typing import Any
@@ -47,17 +47,26 @@ def evaluate_run(
         )
         return asdict(verdict)
 
-    marker_found = marker.lower() in (canary_log or "").lower()
-
-    if canary_exit_code == 0:
-        status = "missed"
-        reason = "check passed despite planted canary"
-    elif marker_found:
-        status = "caught"
-        reason = "check failed and log named the planted canary"
+    if canary_class == "vacuity":
+        if canary_exit_code == 0:
+            status = "missed"
+            reason = "check passed with nothing to inspect"
+            marker_found = False
+        else:
+            status = "caught"
+            reason = "check failed when target files were removed"
+            marker_found = True
     else:
-        status = "inconclusive"
-        reason = "check failed, but log did not name the planted canary"
+        marker_found = marker.lower() in (canary_log or "").lower()
+        if canary_exit_code == 0:
+            status = "missed"
+            reason = "check passed despite planted canary"
+        elif marker_found:
+            status = "caught"
+            reason = "check failed and log named the planted canary"
+        else:
+            status = "inconclusive"
+            reason = "check failed, but log did not name the planted canary"
 
     verdict = Verdict(
         tool=tool,
