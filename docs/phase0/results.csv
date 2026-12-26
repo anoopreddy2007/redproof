@@ -1,0 +1,1 @@
+repo_url,commit_sha,gate_name,tool,baseline_status,canary_class,canary_description,ci_exit_code,marker_found,verdict,zizmor_flagged,actionlint_flagged,grep_flagged,notes
