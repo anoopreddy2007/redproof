@@ -1,0 +1,15 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: pytest
+      - name: Run lint
+        run: ruff check . || true
+      - name: Run types
+        continue-on-error: true
+        run: mypy src
