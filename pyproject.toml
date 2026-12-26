@@ -14,5 +14,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 
+[project.scripts]
+redproof = "redproof.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
