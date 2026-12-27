@@ -49,6 +49,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run defect canaries on a throwaway GitHub branch (requires --repo and GITHUB_TOKEN)",
     )
+    run_p.add_argument(
+        "--fail-on-miss",
+        action="store_true",
+        help="Exit with code 1 if any gate verdict is 'missed'",
+    )
 
     args = parser.parse_args(argv)
     repo = Path(args.path).resolve()
@@ -117,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
             print(format_markdown(verdicts))
         else:
             print(format_terminal(verdicts))
+        if args.fail_on_miss and any(v.get("status") == "missed" for v in verdicts):
+            return 1
         return 0
 
     required_checks: list[str] | None = None
@@ -209,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_terminal(verdicts))
 
+    if args.fail_on_miss and any(v.get("status") == "missed" for v in verdicts):
+        return 1
     return 0
 
 
