@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from redproof.discover.scanner import scan_repo
 from redproof.judge.evaluator import evaluate_routing, evaluate_run
 from redproof.plant.canaries import build_defect_canary, build_vacuity_canary
 from redproof.report.formatter import format_json, format_markdown, format_terminal
-from redproof.run.local import run_canary_locally
+from redproof.run.local import run_baseline_locally, run_canary_locally
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -25,6 +26,12 @@ def main(argv: list[str] | None = None) -> int:
         default="terminal",
         help="Output format",
     )
+    run_p.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Max parallel workers for baseline and canary runs (default: 4)",
+    )
 
     args = parser.parse_args(argv)
     repo = Path(args.path).resolve()
@@ -34,64 +41,75 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No supported gates (pytest, ruff, mypy) found in {repo}")
         return 0
 
-    verdicts = []
-    # Cache failed baselines per unique command so we don't re-copy & re-run broken commands
-    failed_baselines: dict[str, int] = {}
+    max_workers = max(1, args.workers)
 
+    # 1. Run each unique baseline command once (green or red)
+    unique_cmds = list(dict.fromkeys(g["command"] for g in gates))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        baseline_futures = {
+            cmd: pool.submit(run_baseline_locally, repo, cmd)
+            for cmd in unique_cmds
+        }
+        baselines = {cmd: fut.result() for cmd, fut in baseline_futures.items()}
+
+    # 2. Build tasks for all gates while keeping deterministic output order
+    gate_plans = []
     for gate in gates:
         tool = gate["tool"]
         cmd = gate["command"]
         defect_canary = build_defect_canary(repo, tool)
         vacuity_canary = build_vacuity_canary(repo, tool)
+        gate_plans.append((gate, tool, cmd, defect_canary, vacuity_canary))
 
-        if cmd in failed_baselines:
-            for canary in (defect_canary, vacuity_canary):
-                verdicts.append(
-                    evaluate_run(
-                        tool=f"{gate['job']} / {tool}",
-                        canary_class=canary["canary_class"],
-                        marker=canary["marker"],
-                        baseline_exit_code=failed_baselines[cmd],
-                        canary_exit_code=None,
-                        canary_log="",
-                    )
+    # 3. Execute canary runs in parallel only for commands with green baselines
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        canary_futures: dict[tuple[int, int], object] = {}
+        for idx, (gate, tool, cmd, defect_canary, vacuity_canary) in enumerate(gate_plans):
+            base_exit, _ = baselines[cmd]
+            if base_exit == 0:
+                canary_futures[(idx, 0)] = pool.submit(
+                    run_canary_locally, repo, cmd, defect_canary, baseline_override=baselines[cmd]
                 )
-        else:
-            for canary in (defect_canary, vacuity_canary):
-                outcome = run_canary_locally(repo, cmd, canary)
-                if outcome["baseline_exit_code"] != 0:
-                    failed_baselines[cmd] = outcome["baseline_exit_code"]
-                verdict = evaluate_run(
-                    tool=f"{gate['job']} / {tool}",
-                    canary_class=canary["canary_class"],
-                    marker=canary["marker"],
-                    baseline_exit_code=outcome["baseline_exit_code"],
-                    canary_exit_code=outcome["canary_exit_code"],
-                    canary_log=outcome["canary_log"],
+                canary_futures[(idx, 1)] = pool.submit(
+                    run_canary_locally, repo, cmd, vacuity_canary, baseline_override=baselines[cmd]
                 )
-                verdicts.append(verdict)
-                if outcome["baseline_exit_code"] != 0:
-                    # Short-circuit the second canary on this gate as well
-                    other = vacuity_canary if canary is defect_canary else defect_canary
+
+        # 4. Collect verdicts in original gate order
+        verdicts = []
+        for idx, (gate, tool, cmd, defect_canary, vacuity_canary) in enumerate(gate_plans):
+            base_exit, _ = baselines[cmd]
+            for c_idx, canary in enumerate((defect_canary, vacuity_canary)):
+                if base_exit != 0:
                     verdicts.append(
                         evaluate_run(
                             tool=f"{gate['job']} / {tool}",
-                            canary_class=other["canary_class"],
-                            marker=other["marker"],
-                            baseline_exit_code=outcome["baseline_exit_code"],
+                            canary_class=canary["canary_class"],
+                            marker=canary["marker"],
+                            baseline_exit_code=base_exit,
                             canary_exit_code=None,
                             canary_log="",
                         )
                     )
-                    break
+                else:
+                    outcome = canary_futures[(idx, c_idx)].result()
+                    verdicts.append(
+                        evaluate_run(
+                            tool=f"{gate['job']} / {tool}",
+                            canary_class=canary["canary_class"],
+                            marker=canary["marker"],
+                            baseline_exit_code=outcome["baseline_exit_code"],
+                            canary_exit_code=outcome["canary_exit_code"],
+                            canary_log=outcome["canary_log"],
+                        )
+                    )
 
-        routing_verdict = evaluate_routing(
-            tool=f"{gate['job']} / {tool}",
-            target_path=defect_canary["target_path"],
-            path_filters=gate.get("path_filters") or [],
-            path_ignores=gate.get("path_ignores") or [],
-        )
-        verdicts.append(routing_verdict)
+            routing_verdict = evaluate_routing(
+                tool=f"{gate['job']} / {tool}",
+                target_path=defect_canary["target_path"],
+                path_filters=gate.get("path_filters") or [],
+                path_ignores=gate.get("path_ignores") or [],
+            )
+            verdicts.append(routing_verdict)
 
     if args.format == "json":
         print(format_json(verdicts))
