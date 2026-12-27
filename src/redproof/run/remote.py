@@ -206,3 +206,121 @@ def run_canary_remotely(
         "canary_log": log_summary,
         "cleaned_up": cleaned_up,
     }
+
+
+def run_vacuity_remotely(
+    repo: str,
+    target_dir: str,
+    gh_token: str,
+    base_branch: str = "main",
+    timeout_s: int = 300,
+    poll_interval_s: int = 5,
+    request_fn=_default_request,
+) -> dict:
+    """Verify on real GitHub Actions that removing target_dir files fails CI."""
+    import time
+    import uuid
+
+    repo_url = f"https://api.github.com/repos/{repo}"
+    base_ref = request_fn("GET", f"{repo_url}/git/ref/heads/{base_branch}", gh_token, None)
+    base_sha = base_ref["object"]["sha"]
+
+    # List files in target_dir on base_branch
+    contents = request_fn("GET", f"{repo_url}/contents/{target_dir}?ref={base_branch}", gh_token, None)
+    if not isinstance(contents, list) or not contents:
+        return {
+            "status": "inconclusive",
+            "reason": f"no files found in '{target_dir}' on {base_branch}",
+            "conclusion": None,
+        }
+
+    branch_name = f"redproof/vacuity-{uuid.uuid4().hex[:8]}"
+    request_fn(
+        "POST",
+        f"{repo_url}/git/refs",
+        gh_token,
+        {"ref": f"refs/heads/{branch_name}", "sha": base_sha},
+    )
+
+    pr_number = None
+    last_sha = base_sha
+    try:
+        # Delete each file in target_dir on the throwaway branch
+        for entry in contents:
+            if entry.get("type") != "file":
+                continue
+            del_resp = request_fn(
+                "DELETE",
+                f"{repo_url}/contents/{entry['path']}",
+                gh_token,
+                {
+                    "message": f"redproof: vacuity canary remove {entry['path']}",
+                    "sha": entry["sha"],
+                    "branch": branch_name,
+                },
+            )
+            last_sha = del_resp.get("commit", {}).get("sha", last_sha)
+
+        # Open a temporary PR so pull_request-only workflows trigger
+        try:
+            pr_resp = request_fn(
+                "POST",
+                f"{repo_url}/pulls",
+                gh_token,
+                {
+                    "title": f"redproof: vacuity canary ({target_dir})",
+                    "head": branch_name,
+                    "base": base_branch,
+                    "body": "Temporary automated vacuity canary PR created by redproof. Safe to ignore; will close and delete automatically.",
+                },
+            )
+            pr_number = pr_resp.get("number")
+        except urllib.error.HTTPError:
+            pr_number = None
+
+        # Poll check runs for last_sha
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            resp = request_fn("GET", f"{repo_url}/commits/{last_sha}/check-runs", gh_token, None)
+            runs = resp.get("check_runs", [])
+            if runs and all(r.get("status") == "completed" for r in runs):
+                conclusions = [r.get("conclusion") for r in runs]
+                if any(c in {"failure", "timed_out"} for c in conclusions):
+                    return {
+                        "status": "caught",
+                        "reason": f"check failed when '{target_dir}' was emptied",
+                        "conclusion": "failure",
+                    }
+                if all(c == "success" for c in conclusions):
+                    return {
+                        "status": "missed",
+                        "reason": f"check silently passed with '{target_dir}' emptied",
+                        "conclusion": "success",
+                    }
+                return {
+                    "status": "inconclusive",
+                    "reason": f"unexpected conclusions: {conclusions}",
+                    "conclusion": None,
+                }
+            time.sleep(poll_interval_s)
+
+        return {
+            "status": "inconclusive",
+            "reason": "timed out waiting for vacuity check runs",
+            "conclusion": None,
+        }
+    finally:
+        if pr_number is not None:
+            try:
+                request_fn(
+                    "PATCH",
+                    f"{repo_url}/pulls/{pr_number}",
+                    gh_token,
+                    {"state": "closed"},
+                )
+            except urllib.error.HTTPError:
+                pass
+        try:
+            request_fn("DELETE", f"{repo_url}/git/refs/heads/{branch_name}", gh_token, None)
+        except urllib.error.HTTPError:
+            pass

@@ -61,3 +61,41 @@ def test_run_canary_remotely_failure_and_cleanup() -> None:
     assert "REDPROOF_PYTEST_DEFECT_12345" in result["canary_log"]
     assert result["cleaned_up"] is True
     assert any(m == "DELETE" for m, _ in calls)
+
+
+def test_run_vacuity_remotely_caught():
+    from redproof.run.remote import run_vacuity_remotely
+
+    calls = []
+
+    def fake_request(method, url, token, payload):
+        calls.append((method, url))
+        if method == "GET" and "/git/ref/heads/" in url:
+            return {"object": {"sha": "base123"}}
+        if method == "GET" and "/contents/tests" in url:
+            return [{"type": "file", "path": "tests/test_a.py", "sha": "fsha1"}]
+        if method == "POST" and url.endswith("/git/refs"):
+            return {}
+        if method == "DELETE" and "/contents/tests/test_a.py" in url:
+            return {"commit": {"sha": "del456"}}
+        if method == "POST" and url.endswith("/pulls"):
+            return {"number": 7}
+        if method == "GET" and "/commits/del456/check-runs" in url:
+            return {"check_runs": [{"status": "completed", "conclusion": "failure"}]}
+        if method == "PATCH" and url.endswith("/pulls/7"):
+            return {"state": "closed"}
+        if method == "DELETE" and "/git/refs/heads/" in url:
+            return {}
+        raise AssertionError(f"Unexpected call: {method} {url}")
+
+    result = run_vacuity_remotely(
+        repo="owner/repo",
+        target_dir="tests",
+        gh_token="tok",
+        base_branch="main",
+        poll_interval_s=0,
+        request_fn=fake_request,
+    )
+    assert result["status"] == "caught"
+    assert any(m == "PATCH" and u.endswith("/pulls/7") for m, u in calls)
+    assert any(m == "DELETE" and "/git/refs/heads/" in u for m, u in calls)
