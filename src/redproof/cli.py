@@ -10,7 +10,7 @@ from redproof.judge.merge_gate import evaluate_merge_gate, fetch_required_checks
 from redproof.plant.canaries import build_defect_canary, build_vacuity_canary
 from redproof.report.formatter import format_json, format_markdown, format_terminal
 from redproof.run.local import run_baseline_locally, run_canary_locally
-from redproof.run.remote import run_canary_remotely
+from redproof.run.remote import run_canary_remotely, run_vacuity_remotely
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,8 +95,14 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "tool": f"{gate['job']} / {tool}",
                     "canary_class": "vacuity",
-                    "status": "inconclusive",
-                    "reason": "remote runner currently supports file-based defect canaries only",
+                    **(lambda vr: {"status": vr["status"], "reason": vr["reason"]})(
+                        run_vacuity_remotely(
+                            repo=args.repo,
+                            target_dir=(canary.get("target_dir") or "tests"),
+                            gh_token=gh_token,
+                            base_branch=args.branch,
+                        )
+                    ),
                 }
             )
             verdicts.append(
