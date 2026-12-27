@@ -7,12 +7,16 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
-_CMD_PREFIX = r"(?:^|[;&|]\s*|\b(?:python3?|poetry\s+run|uv\s+run|pipenv\s+run|pdm\s+run|hatch\s+run)(?:\s+-m)?\s+)"
+_CMD_PREFIX = r"(?:^|[;&|]\s*|\b(?:python3?|poetry\s+run|uv\s+run|pipenv\s+run|pdm\s+run|hatch\s+run|npx|npm\s+exec|yarn|pnpm|bunx)(?:\s+-m)?\s+)"
 
 TOOL_PATTERNS: dict[str, re.Pattern[str]] = {
     "pytest": re.compile(_CMD_PREFIX + r"pytest\b"),
     "ruff": re.compile(_CMD_PREFIX + r"ruff\b"),
     "mypy": re.compile(_CMD_PREFIX + r"mypy\b"),
+    "jest": re.compile(_CMD_PREFIX + r"jest\b"),
+    "eslint": re.compile(_CMD_PREFIX + r"eslint\b"),
+    "tsc": re.compile(_CMD_PREFIX + r"tsc\b"),
+    "gitleaks": re.compile(_CMD_PREFIX + r"gitleaks\b"),
 }
 
 SUSPICIOUS_PATTERNS: dict[str, re.Pattern[str]] = {
