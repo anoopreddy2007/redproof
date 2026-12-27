@@ -34,6 +34,28 @@ def _default_request(
         return json.loads(raw) if raw else {}
 
 
+class _StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            new_req.remove_header("Authorization")
+            new_req.remove_header("authorization")
+        return new_req
+
+
+def _default_fetch_text(url: str, token: str) -> str:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "redproof",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    opener = urllib.request.build_opener(_StripAuthRedirect())
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with opener.open(req, timeout=20) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
 def run_canary_remotely(
     owner: str,
     repo: str,
@@ -94,6 +116,24 @@ def run_canary_remotely(
         )
         commit_sha = commit_resp.get("commit", {}).get("sha", "")
 
+        # 3b. Open a temporary PR so `pull_request`-only workflows trigger
+        pr_number = None
+        try:
+            pr_resp = request_fn(
+                "POST",
+                f"{repo_url}/pulls",
+                gh_token,
+                {
+                    "title": f"redproof: canary {marker}",
+                    "head": branch_name,
+                    "base": base_branch,
+                    "body": "Temporary automated canary PR created by redproof. Safe to ignore; will close and delete automatically.",
+                },
+            )
+            pr_number = pr_resp.get("number")
+        except urllib.error.HTTPError:
+            pr_number = None
+
         # 4. Poll check runs for commit_sha
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
@@ -120,6 +160,18 @@ def run_canary_remotely(
                     title = out.get("title") or ""
                     summary = out.get("summary") or ""
                     parts.append(f"[{name}] {r.get('conclusion')}: {title} {summary}".strip())
+                    job_id = r.get("id")
+                    if job_id and r.get("conclusion") in {"failure", "timed_out"} and request_fn is _default_request:
+                        try:
+                            parts.append(_default_fetch_text(f"{repo_url}/actions/jobs/{job_id}/logs", gh_token))
+                        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
+                            pass
+                    job_id = r.get("id")
+                    if job_id and r.get("conclusion") in {"failure", "timed_out"} and request_fn is _default_request:
+                        try:
+                            parts.append(_default_fetch_text(f"{repo_url}/actions/jobs/{job_id}/logs", gh_token))
+                        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
+                            pass
                 log_summary = "\n".join(parts)
                 break
 
@@ -128,7 +180,17 @@ def run_canary_remotely(
             conclusion = "timeout"
             log_summary = f"Timed out after {timeout_s}s waiting for check runs on {branch_name}."
     finally:
-        # 5. Always delete throwaway branch
+        # 5. Always close temporary PR (if opened) and delete throwaway branch
+        if pr_number is not None:
+            try:
+                request_fn(
+                    "PATCH",
+                    f"{repo_url}/pulls/{pr_number}",
+                    gh_token,
+                    {"state": "closed"},
+                )
+            except urllib.error.HTTPError:
+                pass
         try:
             request_fn("DELETE", f"{repo_url}/git/refs/heads/{branch_name}", gh_token, None)
             cleaned_up = True

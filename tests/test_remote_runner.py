@@ -21,6 +21,10 @@ def test_run_canary_remotely_failure_and_cleanup() -> None:
             return {"ref": payload["ref"]}
         if method == "PUT" and "/contents/" in url:
             return {"commit": {"sha": "def456"}}
+        if method == "POST" and url.endswith("/pulls"):
+            return {"number": 1}
+        if method == "PATCH" and url.endswith("/pulls/1"):
+            return {"state": "closed"}
         if method == "GET" and url.endswith("/commits/def456/check-runs"):
             return {
                 "check_runs": [
