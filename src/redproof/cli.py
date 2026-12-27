@@ -10,6 +10,7 @@ from redproof.judge.merge_gate import evaluate_merge_gate, fetch_required_checks
 from redproof.plant.canaries import build_defect_canary, build_vacuity_canary
 from redproof.report.formatter import format_json, format_markdown, format_terminal
 from redproof.run.local import run_baseline_locally, run_canary_locally
+from redproof.run.remote import run_canary_remotely
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,6 +44,11 @@ def main(argv: list[str] | None = None) -> int:
         default="main",
         help="Branch name for merge_gate check (default: main)",
     )
+    run_p.add_argument(
+        "--remote",
+        action="store_true",
+        help="Run defect canaries on a throwaway GitHub branch (requires --repo and GITHUB_TOKEN)",
+    )
 
     args = parser.parse_args(argv)
     repo = Path(args.path).resolve()
@@ -53,6 +59,65 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     max_workers = max(1, args.workers)
+
+    if args.remote:
+        if not args.repo or "/" not in args.repo:
+            print("Error: --remote requires --repo owner/name")
+            return 2
+        owner, repo_name = args.repo.split("/", 1)
+        required_checks = fetch_required_checks(owner, repo_name, branch=args.branch)
+        verdicts = []
+        for gate in gates:
+            tool = gate["tool"]
+            defect_canary = build_defect_canary(repo, tool)
+            outcome = run_canary_remotely(
+                owner=owner,
+                repo=repo_name,
+                canary=defect_canary,
+                base_branch=args.branch,
+            )
+            verdicts.append(
+                evaluate_run(
+                    tool=f"{gate['job']} / {tool}",
+                    canary_class="defect",
+                    marker=defect_canary["marker"],
+                    baseline_exit_code=0,
+                    canary_exit_code=outcome["canary_exit_code"],
+                    canary_log=outcome["canary_log"],
+                )
+            )
+            verdicts.append(
+                {
+                    "tool": f"{gate['job']} / {tool}",
+                    "canary_class": "vacuity",
+                    "status": "inconclusive",
+                    "reason": "remote runner currently supports file-based defect canaries only",
+                }
+            )
+            verdicts.append(
+                evaluate_routing(
+                    tool=f"{gate['job']} / {tool}",
+                    target_path=defect_canary["target_path"],
+                    path_filters=gate.get("path_filters") or [],
+                    path_ignores=gate.get("path_ignores") or [],
+                )
+            )
+            verdicts.append(
+                evaluate_merge_gate(
+                    tool=f"{gate['job']} / {tool}",
+                    job_id=gate["job"],
+                    required_checks=required_checks,
+                    workflow_name=gate.get("workflow_name"),
+                )
+            )
+
+        if args.format == "json":
+            print(format_json(verdicts))
+        elif args.format == "markdown":
+            print(format_markdown(verdicts))
+        else:
+            print(format_terminal(verdicts))
+        return 0
 
     required_checks: list[str] | None = None
     if args.repo and "/" in args.repo:
