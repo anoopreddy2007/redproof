@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -98,8 +99,8 @@ def main(argv: list[str] | None = None) -> int:
                     **(lambda vr: {"status": vr["status"], "reason": vr["reason"]})(
                         run_vacuity_remotely(
                             repo=args.repo,
-                            target_dir=(canary.get("target_dir") or "tests"),
-                            gh_token=gh_token,
+                            target_dir="tests",
+                            gh_token=os.environ.get("GITHUB_TOKEN", ""),
                             base_branch=args.branch,
                         )
                     ),
