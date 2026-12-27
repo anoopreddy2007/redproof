@@ -1,0 +1,66 @@
+name: "redproof"
+description: "Prove your GitHub Actions CI can actually go red by planting matching canaries."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  path:
+    description: "Path to the repository to audit"
+    required: false
+    default: "."
+  format:
+    description: "Output format: terminal, json, or markdown"
+    required: false
+    default: "markdown"
+  fail-on-miss:
+    description: "Exit with code 1 if any verdict is missed"
+    required: false
+    default: "true"
+  remote:
+    description: "Run defect and vacuity canaries on throwaway GitHub branches/PRs"
+    required: false
+    default: "false"
+  repo:
+    description: "GitHub repository (owner/name) for merge_gate and --remote checks"
+    required: false
+    default: ""
+  branch:
+    description: "Base branch for merge_gate and --remote checks"
+    required: false
+    default: "main"
+  github-token:
+    description: "GitHub token for API access (required when remote is true)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install redproof
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        pip install "${{ github.action_path }}"
+
+    - name: Run redproof
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        ARGS=("run" "${{ inputs.path }}" "--format" "${{ inputs.format }}")
+        if [ "${{ inputs.fail-on-miss }}" = "true" ]; then
+          ARGS+=("--fail-on-miss")
+        fi
+        if [ "${{ inputs.remote }}" = "true" ]; then
+          ARGS+=("--remote")
+        fi
+        if [ -n "${{ inputs.repo }}" ]; then
+          ARGS+=("--repo" "${{ inputs.repo }}" "--branch" "${{ inputs.branch }}")
+        fi
+        redproof "${ARGS[@]}"
