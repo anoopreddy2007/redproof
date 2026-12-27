@@ -61,7 +61,11 @@ def main(argv: list[str] | None = None) -> int:
 
     gates = scan_repo(repo)
     if not gates:
-        print(f"No supported gates (pytest, ruff, mypy, jest, eslint, tsc, gitleaks) found in {repo}")
+        if args.format == "json":
+            import json
+            print(json.dumps({"verdicts": []}, indent=2))
+        else:
+            print(f"No supported gates (pytest, ruff, mypy, jest, eslint, tsc, gitleaks) found in {repo}")
         return 0
 
     max_workers = max(1, args.workers)
