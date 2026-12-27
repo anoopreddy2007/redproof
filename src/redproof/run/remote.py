@@ -334,3 +334,18 @@ def run_vacuity_remotely(
             request_fn("DELETE", f"{repo_url}/git/refs/heads/{branch_name}", gh_token, None)
         except urllib.error.HTTPError:
             pass
+
+
+def select_matching_check_runs(runs: list[dict], job_name: str | None = None) -> list[dict]:
+    """Filter check runs to those matching job_name (exact, matrix, or prefix)."""
+    if not job_name:
+        return runs
+    target = job_name.strip().lower()
+    matched = [
+        r for r in runs
+        if (name := (r.get("name") or "").strip().lower()) == target
+        or name.startswith(f"{target} (")
+        or name.startswith(f"{target} /")
+        or f" / {target}" in name
+    ]
+    return matched if matched else runs

@@ -99,3 +99,21 @@ def test_run_vacuity_remotely_caught():
     assert result["status"] == "caught"
     assert any(m == "PATCH" and u.endswith("/pulls/7") for m, u in calls)
     assert any(m == "DELETE" and "/git/refs/heads/" in u for m, u in calls)
+
+
+def test_select_matching_check_runs_matrix_and_exact():
+    from redproof.run.remote import select_matching_check_runs
+
+    runs = [
+        {"name": "lint", "conclusion": "success"},
+        {"name": "test (3.11)", "conclusion": "failure"},
+        {"name": "test (3.12)", "conclusion": "failure"},
+    ]
+    matched = select_matching_check_runs(runs, "test")
+    assert [r["name"] for r in matched] == ["test (3.11)", "test (3.12)"]
+
+    exact = select_matching_check_runs(runs, "lint")
+    assert [r["name"] for r in exact] == ["lint"]
+
+    fallback = select_matching_check_runs(runs, "nonexistent")
+    assert len(fallback) == 3
