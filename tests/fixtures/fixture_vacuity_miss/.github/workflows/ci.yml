@@ -1,0 +1,8 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  vacuity-blind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run ruff (auto-fix, no file count check)
+        run: ruff check . --fix

@@ -1,0 +1,10 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run pytest
+        run: python -m pytest -q
+      - name: Run ruff
+        run: ruff check src tests

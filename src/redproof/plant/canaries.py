@@ -43,7 +43,7 @@ def build_defect_canary(repo_path: str | Path, tool: str) -> dict[str, Any]:
             tool="ruff",
             canary_class="defect",
             marker=marker,
-            target_path=f"redproof_canary_{marker.lower()}.py",
+            target_path=(f"src/redproof_canary_{marker.lower()}.py" if (Path(repo_path) / "src").is_dir() else f"redproof_canary_{marker.lower()}.py"),
             content=(
                 f"import os  # noqa: ERA001\n"
                 f"def {marker.lower()}():\n"
@@ -56,7 +56,7 @@ def build_defect_canary(repo_path: str | Path, tool: str) -> dict[str, Any]:
             tool="mypy",
             canary_class="defect",
             marker=marker,
-            target_path=f"redproof_canary_{marker.lower()}.py",
+            target_path=(f"src/redproof_canary_{marker.lower()}.py" if (Path(repo_path) / "src").is_dir() else f"redproof_canary_{marker.lower()}.py"),
             content=(
                 f"def {marker.lower()}(x: int) -> str:\n"
                 f"    return x\n"
