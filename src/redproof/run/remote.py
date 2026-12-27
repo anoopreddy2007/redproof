@@ -225,9 +225,21 @@ def run_vacuity_remotely(
     base_ref = request_fn("GET", f"{repo_url}/git/ref/heads/{base_branch}", gh_token, None)
     base_sha = base_ref["object"]["sha"]
 
-    # List files in target_dir on base_branch
-    contents = request_fn("GET", f"{repo_url}/contents/{target_dir}?ref={base_branch}", gh_token, None)
-    if not isinstance(contents, list) or not contents:
+    # Recursively list all files in target_dir on base_branch
+    def _list_files(dir_path: str) -> list[dict]:
+        entries = request_fn("GET", f"{repo_url}/contents/{dir_path}?ref={base_branch}", gh_token, None)
+        if not isinstance(entries, list):
+            return []
+        files: list[dict] = []
+        for entry in entries:
+            if entry.get("type") == "file":
+                files.append(entry)
+            elif entry.get("type") == "dir":
+                files.extend(_list_files(entry["path"]))
+        return files
+
+    files_to_delete = _list_files(target_dir)
+    if not files_to_delete:
         return {
             "status": "inconclusive",
             "reason": f"no files found in '{target_dir}' on {base_branch}",
@@ -245,10 +257,8 @@ def run_vacuity_remotely(
     pr_number = None
     last_sha = base_sha
     try:
-        # Delete each file in target_dir on the throwaway branch
-        for entry in contents:
-            if entry.get("type") != "file":
-                continue
+        # Delete each file in target_dir (including subdirectories) on the throwaway branch
+        for entry in files_to_delete:
             del_resp = request_fn(
                 "DELETE",
                 f"{repo_url}/contents/{entry['path']}",
