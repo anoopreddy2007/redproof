@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                         tool=f"{gate['job']} / {tool}",
                         job_id=gate["job"],
                         required_checks=required_checks,
+                        workflow_name=gate.get("workflow_name"),
                     )
                 )
 

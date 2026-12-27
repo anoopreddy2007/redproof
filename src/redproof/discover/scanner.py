@@ -27,6 +27,7 @@ SUSPICIOUS_PATTERNS: dict[str, re.Pattern[str]] = {
 @dataclass
 class Gate:
     workflow: str
+    workflow_name: str
     job: str
     step_name: str
     tool: str
@@ -77,6 +78,7 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
         if not isinstance(data, dict):
             continue
 
+        workflow_name = str(data.get("name") or wf_file.stem)
         # Note: YAML 1.1 safe loader may parse `on:` as boolean True
         on_block = data.get("on", data.get(True))
         path_filters, path_ignores = _extract_path_rules(on_block)
@@ -110,6 +112,7 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
                         gates.append(
                             Gate(
                                 workflow=wf_file.name,
+                                workflow_name=workflow_name,
                                 job=str(job_id),
                                 step_name=step_name,
                                 tool=tool,
