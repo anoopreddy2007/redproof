@@ -65,11 +65,76 @@ def _strip_comments(run_cmd: str) -> str:
     return "\n".join(lines)
 
 
+
+_NPM_RUN_RE = re.compile(r"\b(?:npm|pnpm|yarn)\s+(?:run\s+)?([\w:-]+)")
+_TOX_RE = re.compile(r"\btox\b")
+
+
+def _load_package_scripts(repo_root: Path) -> dict[str, str]:
+    import json
+
+    pkg = repo_root / "package.json"
+    if not pkg.is_file():
+        return {}
+    try:
+        data = json.loads(pkg.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    scripts = data.get("scripts")
+    return scripts if isinstance(scripts, dict) else {}
+
+
+def _load_tox_commands(repo_root: Path) -> str:
+    f = repo_root / "tox.ini"
+    if not f.is_file():
+        return ""
+    try:
+        lines = []
+        for raw in f.read_text(encoding="utf-8").splitlines():
+            s = raw.strip()
+            s = re.sub(r"^commands\s*=\s*", "", s)
+            s = re.sub(r"^\{env:[^:}]+:([^}]+)\}", r"\1", s)
+            s = re.sub(r"^coverage\s+run\s+-m\s+", "", s)
+            if s:
+                lines.append(s)
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def _expand_indirection(cleaned_cmd: str, pkg_scripts: dict[str, str], tox_text: str) -> str:
+    expanded = [cleaned_cmd]
+    queue = [(cleaned_cmd, 0)]
+    seen_scripts: set[str] = set()
+    added_tox = False
+
+    while queue:
+        chunk, depth = queue.pop(0)
+        for line in chunk.splitlines():
+            if depth < 4:
+                for m in _NPM_RUN_RE.finditer(line):
+                    script_name = m.group(1)
+                    if script_name not in seen_scripts and script_name in pkg_scripts:
+                        seen_scripts.add(script_name)
+                        val = pkg_scripts[script_name]
+                        if isinstance(val, str):
+                            expanded.append(val)
+                            queue.append((val, depth + 1))
+            if not added_tox and _TOX_RE.search(line) and tox_text:
+                added_tox = True
+                expanded.append(tox_text)
+
+    return "\n".join(expanded)
+
+
 def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
-    workflows_dir = Path(repo_path) / ".github" / "workflows"
+    repo_root = Path(repo_path)
+    workflows_dir = repo_root / ".github" / "workflows"
     if not workflows_dir.is_dir():
         return []
 
+    pkg_scripts = _load_package_scripts(repo_root)
+    tox_text = _load_tox_commands(repo_root)
     yaml = YAML(typ="safe")
     gates: list[Gate] = []
 
@@ -107,8 +172,9 @@ def scan_repo(repo_path: str | Path) -> list[dict[str, Any]]:
                 step_coe = job_coe or bool(step.get("continue-on-error", False))
                 has_or_true = bool(SUSPICIOUS_PATTERNS["or_true"].search(cleaned_cmd))
 
+                effective_cmd = _expand_indirection(cleaned_cmd, pkg_scripts, tox_text)
                 for tool, pattern in TOOL_PATTERNS.items():
-                    if any(pattern.search(line) for line in cleaned_cmd.splitlines()):
+                    if any(pattern.search(line) for line in effective_cmd.splitlines()):
                         gates.append(
                             Gate(
                                 workflow=wf_file.name,
