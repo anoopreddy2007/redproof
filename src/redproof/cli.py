@@ -6,6 +6,7 @@ from pathlib import Path
 
 from redproof.discover.scanner import scan_repo
 from redproof.judge.evaluator import evaluate_routing, evaluate_run
+from redproof.judge.merge_gate import evaluate_merge_gate, fetch_required_checks
 from redproof.plant.canaries import build_defect_canary, build_vacuity_canary
 from redproof.report.formatter import format_json, format_markdown, format_terminal
 from redproof.run.local import run_baseline_locally, run_canary_locally
@@ -32,16 +33,31 @@ def main(argv: list[str] | None = None) -> int:
         default=4,
         help="Max parallel workers for baseline and canary runs (default: 4)",
     )
+    run_p.add_argument(
+        "--repo",
+        default=None,
+        help="Optional GitHub repo (owner/name) to check required status checks (merge_gate)",
+    )
+    run_p.add_argument(
+        "--branch",
+        default="main",
+        help="Branch name for merge_gate check (default: main)",
+    )
 
     args = parser.parse_args(argv)
     repo = Path(args.path).resolve()
 
     gates = scan_repo(repo)
     if not gates:
-        print(f"No supported gates (pytest, ruff, mypy) found in {repo}")
+        print(f"No supported gates (pytest, ruff, mypy, jest, eslint, tsc, gitleaks) found in {repo}")
         return 0
 
     max_workers = max(1, args.workers)
+
+    required_checks: list[str] | None = None
+    if args.repo and "/" in args.repo:
+        owner, repo_name = args.repo.split("/", 1)
+        required_checks = fetch_required_checks(owner, repo_name, branch=args.branch)
 
     # 1. Run each unique baseline command once (green or red)
     unique_cmds = list(dict.fromkeys(g["command"] for g in gates))
@@ -110,6 +126,15 @@ def main(argv: list[str] | None = None) -> int:
                 path_ignores=gate.get("path_ignores") or [],
             )
             verdicts.append(routing_verdict)
+
+            if args.repo:
+                verdicts.append(
+                    evaluate_merge_gate(
+                        tool=f"{gate['job']} / {tool}",
+                        job_id=gate["job"],
+                        required_checks=required_checks,
+                    )
+                )
 
     if args.format == "json":
         print(format_json(verdicts))
